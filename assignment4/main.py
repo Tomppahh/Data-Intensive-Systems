@@ -105,30 +105,88 @@ def load_sql():
     print("rows in postgres:", count)
 
 
+def load_mongo():
+    # open the csv and read all rows
+    csvfile = open(CSV_PATH, mode="r", newline="", encoding="utf-8")
+    reader = csv.DictReader(csvfile)
+    all_rows = list(reader)
+    csvfile.close()
+
+    # split the rows into three equal piles
+    one_third = len(all_rows) // 3
+    mongo_only_rows = all_rows[one_third : 2 * one_third]  # middle third -> mongo only
+    both_rows = all_rows[2 * one_third :]  # last third -> both databases
+
+    # clear old data so we don't double it, then insert
+    mongo_collection.delete_many({})
+    mongo_collection.insert_many(mongo_only_rows + both_rows)
+
+    print("rows in mongo:", mongo_collection.count_documents({}))
+
+    def load_mongo():
+        csvfile = open(CSV_PATH, mode="r", newline="", encoding="utf-8")
+        reader = csv.DictReader(csvfile)
+        all_rows = list(reader)
+        csvfile.close()
+
+        one_third = len(all_rows) // 3
+        mongo_only_rows = all_rows[
+            one_third : 2 * one_third
+        ]  # middle third -> mongo only
+        both_rows = all_rows[2 * one_third :]  # last third -> both
+
+        mongo_collection.delete_many({})  # clear old data first
+        mongo_collection.insert_many(mongo_only_rows + both_rows)
+
+        print("rows in mongo:", mongo_collection.count_documents({}))
+
+
 def main_menu():
     print()
     print("1) print from pg")
     print("2) print from mongo")
     print("3) print both")
-    print("4) load data from csv")
+    print("4) load data from csv to postgres")
+    print("5) load data from csv to mongo")
     print("0) Quit")
 
 
 def print_mongodb():
+    transaction_id = input("Transaction_ID to search for: ")
+    search_mongo(transaction_id)
 
-    result = mongo_collection.find(
-        {"Transaction_ID": "T02011617"}, {"Transaction_ID": 0}
-    )
+
+def search_mongo(transaction_id):
+    result = mongo_collection.find({"Transaction_ID": transaction_id})
+    found_anything = False
     for row in result:
         print(row)
+        found_anything = True
+    if not found_anything:
+        print("not found in mongo")
 
 
 def print_pg():
-    query = "select * from transactions where \"Transaction_ID\" = 'T02011617';"
-    pg_cursor.execute(query)
+    transaction_id = input("Transaction_ID to search for: ")
+    search_pg(transaction_id)
+
+
+def search_pg(transaction_id):
+    query = 'select * from transactions where "Transaction_ID" = %s;'
+    pg_cursor.execute(query, (transaction_id,))
     result = pg_cursor.fetchall()
+    if len(result) == 0:
+        print("not found in postgres")
     for row in result:
         print(row)
+
+
+def print_both():
+    transaction_id = input("Transaction_ID to search for: ")
+    print("--- from postgres ---")
+    search_pg(transaction_id)
+    print("--- from mongo ---")
+    search_mongo(transaction_id)
 
 
 def update_pg():
@@ -150,8 +208,12 @@ def main():
             print_pg()
         elif menu_select == "2":
             print_mongodb()
+        elif menu_select == "3":
+            print_both()
         elif menu_select == "4":
             load_sql()
+        elif menu_select == "5":
+            load_mongo()
         elif menu_select == "0":
             return
         else:
