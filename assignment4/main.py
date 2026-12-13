@@ -9,9 +9,17 @@ Allow the user to modify the data and implement a replication protocol in your s
 
 import csv
 import json
+import os
 
 import psycopg
 import pymongo
+
+# path to the csv file, based on where this script lives
+CSV_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "DISDATA",
+    "Sales_transactions_2022_2025.csv",
+)
 
 # Database connections
 postgres_db = psycopg.connect(
@@ -32,27 +40,78 @@ print("mongo ok:", mongo_connection.list_database_names())
 
 
 def initialize_dbs():
-    with open(
-        "DISDATA/Sales_transactions_2022_2025.csv",
-        mode="r",
-        newline="",
-        encoding="utf-8",
-    ) as csvfile:
+    with open(CSV_PATH, mode="r", newline="", encoding="utf-8") as csvfile:
         data = list(csv.DictReader(csvfile))
         print(len(data))
         print(data[0])
     with open("output.json", mode="w", encoding="utf-8") as jsonfile:
         json.dump(data, jsonfile, indent=4)
-    return
+
+
+def load_sql():
+    # open the csv and read it row by row
+    csvfile = open(CSV_PATH, mode="r", newline="", encoding="utf-8")
+    reader = csv.DictReader(csvfile)
+    column_names = reader.fieldnames
+    if column_names is None:
+        print("The csv file seems to be empty")
+        csvfile.close()
+        return
+    all_rows = list(reader)
+    csvfile.close()
+
+    # split the rows into three equal piles
+    one_third = len(all_rows) // 3
+    sql_only_rows = all_rows[:one_third]
+    both_rows = all_rows[2 * one_third :]
+
+    # build the CREATE TABLE statement, every column is TEXT
+    column_defs = ""
+    for name in column_names:
+        column_defs = column_defs + '"' + name + '" TEXT, '
+    column_defs = column_defs[:-2]  # remove the trailing comma
+
+    pg_cursor.execute("DROP TABLE IF EXISTS transactions")
+    pg_cursor.execute("CREATE TABLE transactions (" + column_defs + ")")
+
+    # build the INSERT statement
+    column_list = ""
+    for name in column_names:
+        column_list = column_list + '"' + name + '", '
+    column_list = column_list[:-2]
+
+    question_marks = ""
+    for name in column_names:
+        question_marks = question_marks + "%s, "
+    question_marks = question_marks[:-2]
+
+    insert_sql = (
+        "INSERT INTO transactions (" + column_list + ") VALUES (" + question_marks + ")"
+    )
+
+    # turn each row dict into a tuple in the same order as the columns
+    rows_to_insert = []
+    for row in sql_only_rows + both_rows:
+        values = []
+        for name in column_names:
+            values.append(row[name])
+        rows_to_insert.append(tuple(values))
+
+    pg_cursor.executemany(insert_sql, rows_to_insert)
+
+    pg_cursor.execute("SELECT COUNT(*) FROM transactions")
+    count = pg_cursor.fetchone()[0]
+    postgres_db.commit()
+    print("rows in postgres:", count)
 
 
 def main_menu():
-    print("")
+    print()
     print("1) print from pg")
     print("2) print from mongo")
     print("3) print both")
+    print("4) load data from csv")
     print("0) Quit")
-    return
 
 
 def print_mongodb():
@@ -62,16 +121,14 @@ def print_mongodb():
     )
     for row in result:
         print(row)
-    return
 
 
 def print_pg():
-    query = "select * from transactions where transaction_id = 'T02011617';"
+    query = "select * from transactions where \"Transaction_ID\" = 'T02011617';"
     pg_cursor.execute(query)
     result = pg_cursor.fetchall()
     for row in result:
         print(row)
-    return
 
 
 def update_pg():
@@ -93,6 +150,8 @@ def main():
             print_pg()
         elif menu_select == "2":
             print_mongodb()
+        elif menu_select == "4":
+            load_sql()
         elif menu_select == "0":
             return
         else:
